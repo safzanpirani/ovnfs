@@ -192,3 +192,29 @@ func TestMatchMountKeepsServingAfterFailedUpdate(t *testing.T) {
 		t.Fatalf("retained file: %q, %v", got, err)
 	}
 }
+
+func TestNFSDotUnderscorePreventsDirectoryRemoval(t *testing.T) {
+	_, _, root := mountTestNFS(t, mountSettings{DropAppleDouble: true})
+	dir, src := filepath.Join(root, "dir"), filepath.Join(root, "src")
+	for _, p := range []string{dir, src} {
+		if err := os.Mkdir(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(dir, "._orphan")
+	if err := os.WriteFile(file, []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "._orphan" {
+		t.Fatalf("directory listing: %v, %v", entries, err)
+	}
+	if err := os.Rename(src, dir); err == nil {
+		t.Fatal("replaced nonempty directory")
+	}
+	if err := os.Remove(dir); err == nil {
+		t.Fatal("removed nonempty directory")
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != "data" {
+		t.Fatalf("file after rename and remove: %q, %v", got, err)
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path"
+	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/stencil-hq/ovnfs/internal/unixstat"
@@ -399,6 +401,18 @@ func (s *Server) unlink3(d *decoder, res *encoder, isDir bool) status {
 			return statusOf(err)
 		}
 		if len(entries) > 0 {
+			// On ENOTEMPTY, XNU's rmdir_remove_orphaned_appleDouble
+			// deletes a directory's last ._ files and retries. With virtual
+			// sidecars those are user files. Use POSIX's other error for a
+			// nonempty directory so the client leaves them alone.
+			if runtime.GOOS == "darwin" && s.DropAppleDouble {
+				for _, entry := range entries {
+					if !strings.HasPrefix(entry.Name(), "._") {
+						return stNotEmpty
+					}
+				}
+				return stExist
+			}
 			return stNotEmpty
 		}
 	}

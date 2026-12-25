@@ -146,6 +146,9 @@ func sizeBuffers(c net.Conn) {
 func (s *Server) start() {
 	s.once.Do(func() {
 		_, _ = rand.Read(s.verf[:])
+		if fs, ok := s.FS.(interface{ UseVirtualSidecars() }); s.DropAppleDouble && ok {
+			fs.UseVirtualSidecars()
+		}
 		if fs, ok := s.FS.(interface {
 			SetWriteBarrier(func(context.Context) (func(), error))
 		}); s.NoSync && ok {

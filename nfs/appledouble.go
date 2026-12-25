@@ -2,6 +2,8 @@ package nfs
 
 import (
 	"bytes"
+	"errors"
+	"os"
 	"path"
 	"sync"
 )
@@ -23,8 +25,8 @@ import (
 //
 // The client makes a sidecar only for a file that exists. A "._" name without one
 // belongs to a program, such as the temporary file rsync writes before it
-// renames it to "_name", so CREATE stores it like any file, and the calls on
-// that name reach the backend until the file it would describe appears.
+// renames it to "_name", so CREATE stores it like any file. A stored file
+// always takes precedence, even after a restart or if its sibling appears.
 //
 // The client drops its cached names in a directory whenever the directory
 // changes, and with them the sidecar's pages. copyfile, which std::fs::copy,
@@ -60,7 +62,6 @@ type sidecars struct {
 	seq   uint64
 	files generations[uint64, *sidecar]
 	names generations[sidecarKey, named]
-	plain generations[sidecarKey, struct{}] // "._" names of ordinary files
 }
 
 // sidecar is what a client wrote to one sidecar: its size and its non-zero
@@ -100,25 +101,6 @@ func (c *sidecars) create(key sidecarKey, main uint64) uint64 {
 		c.names.put(key, named{id, main})
 	}
 	return id
-}
-
-// setPlain records whether key names an ordinary file the backend stores.
-func (c *sidecars) setPlain(key sidecarKey, plain bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if plain {
-		c.plain.put(key, struct{}{})
-	} else {
-		c.plain.remove(key)
-	}
-}
-
-// isPlain reports whether key names an ordinary file.
-func (c *sidecars) isPlain(key sidecarKey) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_, ok := c.plain.get(key)
-	return ok
 }
 
 // find returns the sidecar named key and its size, while both are kept.
@@ -359,16 +341,15 @@ func (s *Server) sidecarCall(proc uint32, d decoder, res *encoder) (status, bool
 			return 0, false
 		}
 		key := sidecarKey{dirID, string(name)}
-		if c.isPlain(key) {
-			if p, st := s.path3(dirID, dirGen, ok); st != stOK || s.describedID(p, key.name) == 0 {
-				return 0, false
-			}
-		}
 		n, size, found := c.find(key)
 		if !found {
-			return stNoEnt, true
+			return 0, false
 		}
-		if p, st := s.path3(dirID, dirGen, ok); st != stOK || s.describedID(p, key.name) != n.main {
+		p, st := s.path3(dirID, dirGen, ok)
+		if st != stOK || !s.sidecarAbsent(p, key.name) {
+			return 0, false
+		}
+		if s.describedID(p, key.name) != n.main {
 			c.rename(key, sidecarKey{})
 			return stNoEnt, true
 		}
@@ -390,11 +371,9 @@ func (s *Server) sidecarCall(proc uint32, d decoder, res *encoder) (status, bool
 		}
 		key := sidecarKey{dirID, string(name)}
 		main := s.describedID(p, key.name)
-		if main == 0 {
-			c.setPlain(key, true)
+		if main == 0 || !s.sidecarAbsent(p, key.name) {
 			return 0, false
 		}
-		c.setPlain(key, false)
 		id := c.create(key, main)
 		a := sidecarAttrs(id, 0)
 		res.bool(true)
@@ -410,13 +389,15 @@ func (s *Server) sidecarCall(proc uint32, d decoder, res *encoder) (status, bool
 			return 0, false
 		}
 		key := sidecarKey{dirID, string(name)}
-		if c.isPlain(key) {
-			c.setPlain(key, false)
+		if _, _, found := c.find(key); !found {
 			return 0, false
 		}
-		_, dir, st := s.sidecarDir(dirID, dirGen, ok)
+		p, dir, st := s.sidecarDir(dirID, dirGen, ok)
 		if st != stOK {
 			return st, true
+		}
+		if !s.sidecarAbsent(p, key.name) {
+			return 0, false
 		}
 		c.rename(key, sidecarKey{})
 		unchanged3(res, &dir)
@@ -426,27 +407,31 @@ func (s *Server) sidecarCall(proc uint32, d decoder, res *encoder) (status, bool
 		fromName := d.opaque(maxPath3)
 		toID, toGen, toOK := d.fh(maxFH3)
 		toName := d.opaque(maxPath3)
-		if d.err != nil {
+		if d.err != nil || !isSidecar(fromName) {
 			return 0, false
 		}
 		fromKey := sidecarKey{fromID, string(fromName)}
-		if !isSidecar(fromName) || c.isPlain(fromKey) {
-			if isSidecar(toName) {
-				c.setPlain(sidecarKey{toID, string(toName)}, true)
-			}
+		if _, _, found := c.find(fromKey); !found {
 			return 0, false
 		}
-		_, from, st := s.sidecarDir(fromID, fromGen, fromOK)
+		p, from, st := s.sidecarDir(fromID, fromGen, fromOK)
 		if st != stOK {
 			return st, true
 		}
-		_, to, st := s.sidecarDir(toID, toGen, toOK)
+		if !s.sidecarAbsent(p, fromKey.name) {
+			return 0, false
+		}
+		// Forgetting a virtual name cannot create a regular file.
+		if !isSidecar(toName) {
+			return stNotSupp, true
+		}
+		q, to, st := s.sidecarDir(toID, toGen, toOK)
 		if st != stOK {
 			return st, true
 		}
-		var toKey sidecarKey
-		if isSidecar(toName) {
-			toKey = sidecarKey{toID, string(toName)}
+		toKey := sidecarKey{toID, string(toName)}
+		if !s.sidecarAbsent(q, toKey.name) {
+			return stExist, true
 		}
 		c.rename(fromKey, toKey)
 		unchanged3(res, &from)
@@ -454,6 +439,17 @@ func (s *Server) sidecarCall(proc uint32, d decoder, res *encoder) (status, bool
 		return stOK, true
 	}
 	return 0, false
+}
+
+// sidecarAbsent permits an in-memory name only when the backend confirms
+// there is no ordinary entry. Neither cache eviction nor a failed namespace
+// operation can make a backend file disappear.
+func (s *Server) sidecarAbsent(dir, name string) bool {
+	if checkName3(name) != stOK {
+		return false
+	}
+	_, err := s.FS.Lstat(path.Join(dir, name))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // sidecarDir resolves and describes the directory a sidecar CREATE, REMOVE or

@@ -212,16 +212,59 @@ func TestV3DropAppleDouble(t *testing.T) {
 		}
 	})
 
-	t.Run("unnamed", func(t *testing.T) {
+	t.Run("ordinary before sibling", func(t *testing.T) {
 		fs := newTestFS(t)
 		c := dial(t, startServer(t, &Server{FS: fs, DropAppleDouble: true}))
 		root := fs.FileID("")
-		if st, _ := createSidecar(t, c, root); st != stOK {
+		st, id := createSidecar(t, c, root)
+		if st != stOK {
 			t.Fatalf("CREATE ._f without f: %d", st)
 		}
 		fs.write(t, "f", "x")
-		if st, _, _ := lookup(t, c, root, "._f"); st != stNoEnt {
-			t.Fatalf("LOOKUP ._f created before its file: %d, want NOENT", st)
+		if st, got, _ := lookup(t, c, root, "._f"); st != stOK || got != id {
+			t.Fatalf("sibling hid ._f: status %d, id %#x, want %#x", st, got, id)
+		}
+		if st, got := createSidecar(t, c, root); st != stOK || got != id {
+			t.Fatalf("CREATE shadowed ._f: status %d, id %#x, want %#x", st, got, id)
+		}
+	})
+
+	t.Run("stored before restart", func(t *testing.T) {
+		fs := newTestFS(t)
+		fs.write(t, "._f", "data")
+		c := dial(t, startServer(t, &Server{FS: fs, DropAppleDouble: true}))
+		root := fs.FileID("")
+		if st, _, size := lookup(t, c, root, "._f"); st != stOK || size != 4 {
+			t.Fatalf("LOOKUP ._f: %d, size %d", st, size)
+		}
+		if st, _ := c.v3call(v3Rename, func(e *encoder) { dirop(e, root, "._f"); dirop(e, root, "saved") }); st != stOK {
+			t.Fatalf("RENAME ._f: %d", st)
+		}
+		if got, err := os.ReadFile(fs.host("saved")); err != nil || string(got) != "data" {
+			t.Fatalf("renamed file: %q, %v", got, err)
+		}
+	})
+
+	t.Run("virtual cannot replace ordinary", func(t *testing.T) {
+		fs := newTestFS(t)
+		fs.write(t, "f", "x")
+		fs.write(t, "._g", "data")
+		c := dial(t, startServer(t, &Server{FS: fs, DropAppleDouble: true}))
+		root := fs.FileID("")
+		st, id := createSidecar(t, c, root)
+		if st != stOK {
+			t.Fatal(st)
+		}
+		for _, dst := range []string{"g", "._g"} {
+			if st, _ := c.v3call(v3Rename, func(e *encoder) { dirop(e, root, "._f"); dirop(e, root, dst) }); st == stOK {
+				t.Fatalf("RENAME ._f to %s reported success", dst)
+			}
+			if st, got, _ := lookup(t, c, root, "._f"); st != stOK || got != id {
+				t.Fatalf("failed rename lost ._f: status %d, id %#x", st, got)
+			}
+		}
+		if st, _, size := lookup(t, c, root, "._g"); st != stOK || size != 4 {
+			t.Fatalf("failed rename hid ._g: status %d, size %d", st, size)
 		}
 	})
 

@@ -21,6 +21,8 @@ type nodeFS struct {
 	billy.Change
 	rt       *Router                      // resolves file ids
 	onRecall atomic.Pointer[func(Recall)] // see Export.OnRecall; nil in protocol views
+	// With virtual NFS sidecars, the backend's ._ files are ordinary files.
+	plainDotUnderscore bool
 }
 
 // ReadDir hides [overlay.AppleDouble] sidecars (fs::copy and cp copy their
@@ -34,7 +36,7 @@ func (n *nodeFS) ReadDir(name string) ([]os.FileInfo, error) {
 	}
 	out := infos[:0]
 	for _, info := range infos {
-		if overlay.AppleDouble(info.Name()) {
+		if !n.plainDotUnderscore && overlay.AppleDouble(info.Name()) {
 			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
@@ -144,6 +146,9 @@ func (n *nodeFS) Remove(name string) error {
 // notEmpty when dir holds a visible entry, and it returns the cleanup error
 // when a sidecar removal fails, because a partial cleanup is not success.
 func (n *nodeFS) retryWithoutSidecars(dir string, notEmpty error, retry func() error) error {
+	if n.plainDotUnderscore {
+		return notEmpty
+	}
 	dropped, err := n.dropAppleDouble(dir)
 	if err != nil {
 		return err

@@ -30,6 +30,11 @@ func (e *Export) NFS() nfs.Backend {
 	}
 }
 
+// UseVirtualSidecars tells the export that the server handles AppleDouble
+// itself. A ._ entry reaching this backend must stay visible and prevent
+// rmdir or a directory rename from deleting it.
+func (n *nfsFS) UseVirtualSidecars() { n.plainDotUnderscore = true }
+
 // SetWriteBarrier enrolls every direct observer before NFS starts admitting writes.
 func (n *nfsFS) SetWriteBarrier(fn func(context.Context) (func(), error)) {
 	n.rt.writeSource.Store(true)
