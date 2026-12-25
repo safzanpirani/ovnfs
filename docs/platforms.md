@@ -68,7 +68,9 @@ keeps them, the server keeps the most recent 65,536 to 131,072 of them in
 memory and never on disk: a lookup finds one by the name it was created or
 renamed under while its file is the same, and reads return what the client
 wrote. Attributes set in a checkout last until the daemon restarts or that
-many newer files replace them. `copyfile` (Rust's `std::fs::copy`, uv, `cp`)
+many newer files replace them. A `._name` file made while there is no
+`name`, such as the temporary file `rsync` writes for `_name`, is an ordinary
+file. `copyfile` (Rust's `std::fs::copy`, uv, `cp`)
 needs that: it lists the destination's attributes and then removes each, and
 the client looks the `._` file up and reads it again whenever another file
 created in the directory meanwhile dropped its cached names; a server that

@@ -225,6 +225,33 @@ func TestV3DropAppleDouble(t *testing.T) {
 		}
 	})
 
+	t.Run("ordinary", func(t *testing.T) {
+		fs := newTestFS(t)
+		c := dial(t, startServer(t, &Server{FS: fs, DropAppleDouble: true}))
+		root := fs.FileID("")
+		st, id := createSidecar(t, c, root)
+		if st != stOK {
+			t.Fatalf("CREATE ._f without f: %d", st)
+		}
+		if st, _ := c.v3call(v3Write, func(e *encoder) { e.fh(id, 0); e.u64(0); e.u32(4); e.u32(unstable3); e.opaque([]byte("data")) }); st != stOK {
+			t.Fatalf("WRITE ._f: %d", st)
+		}
+		if st, got, size := lookup(t, c, root, "._f"); st != stOK || got != id || size != 4 {
+			t.Fatalf("LOOKUP ._f: %d, id %#x, size %d; want id %#x, size 4", st, got, size, id)
+		}
+		for _, names := range [][2]string{{"._f", "._g"}, {"._g", "h"}} {
+			if st, _ := c.v3call(v3Rename, func(e *encoder) { dirop(e, root, names[0]); dirop(e, root, names[1]) }); st != stOK {
+				t.Fatalf("RENAME %s to %s: %d", names[0], names[1], st)
+			}
+			if st, got, _ := lookup(t, c, root, names[1]); st != stOK || got != id {
+				t.Fatalf("LOOKUP %s: %d, id %#x, want %#x", names[1], st, got, id)
+			}
+		}
+		if got, err := os.ReadFile(fs.host("h")); err != nil || string(got) != "data" {
+			t.Fatalf("h holds %q, %v; want the bytes written to ._f", got, err)
+		}
+	})
+
 	t.Run("kept", func(t *testing.T) {
 		fs := newTestFS(t)
 		c := v3server(t, fs)
