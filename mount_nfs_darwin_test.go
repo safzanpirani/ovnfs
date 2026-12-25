@@ -163,3 +163,32 @@ func TestMatchMountUpdatesSyncInPlace(t *testing.T) {
 		}
 	}
 }
+
+// A failed or ineffective update must leave a retained mount serving its
+// open files, even though it cannot yet protect writes with sync.
+func TestMatchMountKeepsServingAfterFailedUpdate(t *testing.T) {
+	addr, mount, dir := mountTestNFS(t, mountSettings{Sync: true, DropAppleDouble: true})
+	f, err := os.Create(filepath.Join(dir, "held"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, command := range []string{"false", "true"} {
+		t.Run(command, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.Symlink("/usr/bin/"+command, filepath.Join(bin, "mount")); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+			if err := matchMount("nfs", addr, mount, mountSettings{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString(command); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if got, err := os.ReadFile(f.Name()); err != nil || string(got) != "falsetrue" {
+		t.Fatalf("retained file: %q, %v", got, err)
+	}
+}

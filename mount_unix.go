@@ -60,11 +60,20 @@ func matchMount(proto string, addr net.Addr, dir string, settings mountSettings)
 			if settings.syncWrites() {
 				opt = "sync," + opt
 			}
+			// The previous daemon has already stopped. Failing startup here
+			// would strand its clients; replacing this mount would lose their
+			// handles. Keep serving it even if the update had no effect.
 			if _, err := mountOutput(context.Background(), remountCmd(dir, opt)); err != nil {
-				return fmt.Errorf("updating NFS mount: %w", err)
+				log.Printf("keeping NFS mount at %s: cannot set sync=%t: %v", dir, settings.syncWrites(), err)
+				return nil
 			}
-			if _, out, err = report(); err != nil {
-				return err
+			if params, out, err = report(); err != nil {
+				log.Printf("keeping NFS mount at %s: cannot verify sync=%t: %v", dir, settings.syncWrites(), err)
+				return nil
+			}
+			if _, current := params["sync"]; current != settings.syncWrites() {
+				log.Printf("keeping NFS mount at %s: update did not set sync=%t", dir, settings.syncWrites())
+				return nil
 			}
 		}
 		reason, err := nfsMountMismatch(out, mountPath(dir), cmd)
