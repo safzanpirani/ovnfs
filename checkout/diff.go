@@ -830,6 +830,11 @@ func (r *Registry) applyOne(h *checkoutRecord, root, p string, base, theirs stor
 	if dry || (o != merged && o != marked) {
 		return o, reason, nil
 	}
+	// The text merge does not merge the executable bit. Keep the folder's
+	// change when the incoming version left that bit alone.
+	if theirs.Mode == base.Mode {
+		theirs.Mode = ours.Mode
+	}
 	err = writeAtomic(dst, func(tmp string) error { return os.WriteFile(tmp, result, modeOf(theirs)) })
 	if err == nil {
 		changes.record(dst, leafBytes{ours, current}, leafBytes{theirs, result})
