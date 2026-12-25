@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -149,6 +150,41 @@ func TestLandKeepsEditsTheCheckoutCaptured(t *testing.T) {
 	}
 	if got := gitRun(t, f.dir, "status", "--porcelain"); got != "M a.txt" {
 		t.Errorf("status = %q, want the user's edit only", got)
+	}
+}
+
+func TestLandKeepsEditsTheCheckoutPulledThenDropped(t *testing.T) {
+	f := newLandFixture(t, "")
+	write(t, filepath.Join(f.dir, "a.txt"), "one\ntwo\nuser\n")
+	if _, err := f.reg.PullFolder(t.Context(), api.PullArgs{Checkout: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read("work", "a.txt"); got != "one\ntwo\nuser\n" {
+		t.Fatalf("pull gave %q", got)
+	}
+	want := f.commit("first", map[string]string{"a.txt": "ONE\ntwo\nthree\n"})
+	reply, err := f.reg.Land(t.Context(), api.LandArgs{Checkout: "work"})
+	if err != nil || reply.Commit != want || reply.Refused || f.folderFile("a.txt") != "ONE\ntwo\nuser\n" {
+		t.Fatalf("land = %+v, %v; folder holds %q", reply, err, f.folderFile("a.txt"))
+	}
+}
+
+func TestLandKeepsUncommittedExecutableBit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no executable bit")
+	}
+	f := newLandFixture(t, "")
+	want := f.commit("first", map[string]string{"a.txt": "ONE\ntwo\nthree\n"})
+	name := filepath.Join(f.dir, "a.txt")
+	if err := os.Chmod(name, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := f.reg.Land(t.Context(), api.LandArgs{Checkout: "work"})
+	if err != nil || reply.Commit != want || reply.Refused || f.folderFile("a.txt") != "ONE\ntwo\nthree\n" {
+		t.Fatalf("land = %+v, %v; folder holds %q", reply, err, f.folderFile("a.txt"))
+	}
+	if info, err := os.Stat(name); err != nil || info.Mode()&0o100 == 0 {
+		t.Fatalf("lost executable bit: %v, %v", info, err)
 	}
 }
 

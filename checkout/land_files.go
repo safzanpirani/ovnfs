@@ -51,13 +51,13 @@ func (l *landFiles) plan(h *checkoutRecord, from, to map[string]store.File, base
 			}
 			to[p] = f
 		}
-		// A path whose base is still the capture, with the folder's uncommitted
-		// edits of that moment, merges from the commits' base instead: the
-		// checkout's commits, not its copy of those edits, are what lands.
+		// A capture or a clean pull can include the folder's uncommitted
+		// edits. If the checkout discarded its copy and committed something
+		// else, merge from the commits' base. Keep a pull's live resolution.
 		_, applied := bases.applied[p]
 		_, markedHere := bases.markedHere[p]
 		_, pulled := bases.pulled[p]
-		captured := !applied && !markedHere && !pulled && from[p] != l.old[p]
+		captured := !applied && !markedHere && (!pulled || to[p] == l.head[p]) && from[p] != l.old[p]
 		if _, marked := bases.marked[p]; !marked && (l.replayed || l.captured != nil && l.captured[p] != l.old[p] || captured) {
 			if err := l.moveBase(h, p, from); err != nil {
 				return nil, err
