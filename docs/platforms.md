@@ -18,10 +18,17 @@ directory, which only its user can open, and `mount_nfs` dials that socket
 (`port=` a path, netid `ticotsord`: undocumented, but in Apple's
 `mount_nfs.c`). When that mount fails, or `serve --listen` names a TCP address,
 it serves `127.0.0.1` on a free port and mounts with `noresvport`. The macOS
-mount uses `locallocks,nobrowse,nordirplus,intr,rwsize=131072` by default
+mount uses `locallocks,nobrowse,nordirplus,sync,intr,rwsize=131072` by default
 ([`nfs_io_size`](configuration.md#where-the-daemon-lives) changes the size), `noatime` unless
 [`serve --atime`](configuration.md#where-the-daemon-lives), and normal
 attribute caching (the client's default timeouts are 5 to 60 s).
+`sync` sends each `write` to the daemon before the call returns. Without it the
+client holds a write that ends inside a 128 KiB block in its page cache until
+close, and when such a page is dropped before then it reads the page back from
+the daemon and sends zeros in place of the held bytes; no call fails. The cost is
+a round trip of about 30 µs per `write`. [`serve --fsync`](configuration.md#where-the-daemon-lives)
+mounts without `sync`, since each write would be a host fsync there, and stays
+exposed. A restart switches `sync` on a kept mount in place, without unmounting.
 Changes to a directory's entries are serialized per directory, so each reply
 carries the directory's attributes from just before the change: the macOS
 client keeps its name cache of a directory, negative entries included, only

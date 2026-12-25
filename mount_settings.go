@@ -24,6 +24,11 @@ func (s mountSettings) nfsIOSize() int {
 	return s.NFSIOSize
 }
 
+// syncWrites reports whether the macOS NFS client sends every write(2) before
+// it returns ([darwinNFSOptions]). With Sync a stable write is a host fsync,
+// so there the client keeps small writes back until close and COMMIT.
+func (s mountSettings) syncWrites() bool { return !s.Sync }
+
 func (s mountSettings) validate() error {
 	n := s.nfsIOSize()
 	if n < 4<<10 || n > 1<<20 || n&(n-1) != 0 {

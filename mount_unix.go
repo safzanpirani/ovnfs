@@ -34,18 +34,39 @@ func mountServer(proto string, addr net.Addr, mount, user, password string, sett
 	return err
 }
 
-// matchMount preserves compatible mounts. macOS cannot update NFS buffer
-// sizes in place, so mismatched parameters require a bounded forced unmount.
+// matchMount preserves compatible mounts. macOS can turn synchronous writes on
+// and off in place, which keeps open handles, but cannot update NFS buffer
+// sizes, so other mismatched parameters require a bounded forced unmount.
 func matchMount(proto string, addr net.Addr, dir string, settings mountSettings) error {
 	if err := settings.validate(); err != nil {
 		return err
 	}
 	if runtime.GOOS == "darwin" && proto == "nfs" {
-		out, err := mountOutput(context.Background(), []string{"/usr/bin/nfsstat", "-f", "JSON", "-m", dir})
+		cmd := mountCmd(proto, addr, dir, settings, "ovnfs", "", "")
+		report := func() (map[string]string, []byte, error) {
+			out, err := mountOutput(context.Background(), []string{"/usr/bin/nfsstat", "-f", "JSON", "-m", dir})
+			if err != nil {
+				return nil, nil, err
+			}
+			params, err := nfsMountParameters(out, mountPath(dir))
+			return params, out, err
+		}
+		params, out, err := report()
 		if err != nil {
 			return err
 		}
-		cmd := mountCmd(proto, addr, dir, settings, "ovnfs", "", "")
+		if _, current := params["sync"]; current != settings.syncWrites() {
+			opt := atimeOption(settings.Atime)
+			if settings.syncWrites() {
+				opt = "sync," + opt
+			}
+			if _, err := mountOutput(context.Background(), remountCmd(dir, opt)); err != nil {
+				return fmt.Errorf("updating NFS mount: %w", err)
+			}
+			if _, out, err = report(); err != nil {
+				return err
+			}
+		}
 		reason, err := nfsMountMismatch(out, mountPath(dir), cmd)
 		if err != nil {
 			return err

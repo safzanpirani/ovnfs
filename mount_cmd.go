@@ -16,13 +16,22 @@ import (
 // listings of large build directories into a kernel-CPU bottleneck; plain
 // READDIR avoids that work (at the cost of LOOKUPs for name-only walkers that
 // ask for entry types).
-func darwinNFSOptions(noIntr bool) string {
-	const common = "locallocks,nobrowse,nordirplus,"
-	if noIntr {
-		// A soft timeout can also fail a mapped-file page-in.
-		return common + "hard,nointr"
+//
+// Writes are synchronous unless settings say otherwise. The client otherwise
+// keeps a write that ends inside a 128 KiB block in its page cache until close,
+// in pages the VM does not hold as dirty: a page dropped meanwhile is read back
+// from the server, zeros past its end of file, and those zeros are written over
+// the bytes the program wrote, without an error.
+func darwinNFSOptions(settings mountSettings) string {
+	o := "locallocks,nobrowse,nordirplus,"
+	if settings.syncWrites() {
+		o += "sync,"
 	}
-	return common + "intr"
+	if settings.NFSNoIntr {
+		// A soft timeout can also fail a mapped-file page-in.
+		return o + "hard,nointr"
+	}
+	return o + "intr"
 }
 
 // mountCmd builds the native client command for the localhost server at addr.
@@ -38,7 +47,7 @@ func darwinNFSOptions(noIntr bool) string {
 func mountCmd(proto string, addr net.Addr, dir string, settings mountSettings, share, user, password string) []string {
 	extra := atimeOption(settings.Atime)
 	if sock, ok := addr.(*net.UnixAddr); ok {
-		o := "vers=3,port=" + sock.Name + ",mountport=" + sock.Name + "," + darwinNFSOptions(settings.NFSNoIntr) + ",rwsize=" + strconv.Itoa(settings.nfsIOSize()) + "," + extra
+		o := "vers=3,port=" + sock.Name + ",mountport=" + sock.Name + "," + darwinNFSOptions(settings) + ",rwsize=" + strconv.Itoa(settings.nfsIOSize()) + "," + extra
 		return []string{"mount_nfs", "-o", o, "<" + sock.Name + ">:/", dir}
 	}
 	p := strconv.Itoa(addr.(*net.TCPAddr).Port)
@@ -65,7 +74,7 @@ func mountCmd(proto string, addr net.Addr, dir string, settings mountSettings, s
 	var o string
 	var cmd []string
 	if runtime.GOOS == "darwin" {
-		o = "vers=3,tcp,port=" + p + ",mountport=" + p + ",noresvport," + darwinNFSOptions(settings.NFSNoIntr) + ",rwsize=" + size
+		o = "vers=3,tcp,port=" + p + ",mountport=" + p + ",noresvport," + darwinNFSOptions(settings) + ",rwsize=" + size
 		cmd = []string{"mount_nfs"}
 	} else {
 		o = "vers=3,tcp,port=" + p + ",mountport=" + p + ",nolock,rsize=" + size + ",wsize=" + size

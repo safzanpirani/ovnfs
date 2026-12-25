@@ -69,7 +69,8 @@ the next command starts another. `0` keeps the daemon running.
 `serve --nfs-io-size SIZE` (`OVNFS_NFS_IO_SIZE`, user key `nfs_io_size`)
 sets NFS read/write transfers, default `128K`: powers of two from `4K` to `1M`
 are accepted; `0` uses the default. It applies to Unix-socket and TCP NFS mounts,
-not SMB. A restart replaces a macOS NFS mount whose negotiated options differ.
+not SMB. A restart replaces a macOS NFS mount whose negotiated sizes or
+interrupt policy differ.
 
 On macOS, `serve --nfs-nointr` (`OVNFS_NFS_NOINTR=1`, user key
 `nfs_nointr: true`) opts into `hard,nointr` on both Unix-socket and TCP NFS
