@@ -64,6 +64,22 @@ func TestApplyConcurrentKeepsEveryEdit(t *testing.T) {
 	}
 }
 
+func TestApplyLeavesSiblingFilesAlone(t *testing.T) {
+	f := newFixture(t)
+	dir := folder(t, map[string]string{"work": "old", ".ovnfs-apply-work": "draft"})
+	f.newCheckout(dir, "c")
+	f.put("c", "work", "new")
+	a, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "c"})
+	if err != nil || len(a.Applied) != 1 {
+		t.Fatalf("apply = %+v, %v", a, err)
+	}
+	for name, want := range map[string]string{"work": "new", ".ovnfs-apply-work": "draft"} {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != want {
+			t.Errorf("%s = %q, %v; want %q", name, data, err, want)
+		}
+	}
+}
+
 func TestApplyWhenFolderDirectoryBecameSymlink(t *testing.T) {
 	isolateGit(t)
 	f := newFixture(t)

@@ -965,12 +965,16 @@ func modeOf(f store.File) os.FileMode {
 	return 0o644
 }
 
-// writeAtomic creates content at a temporary name beside dst and renames it over dst
+// writeAtomic creates content in a private directory beside dst and renames it over dst
 // with [hostfile.Rename], which replaces dst even when it is read-only or, on
 // Windows, held open by a process that shares delete access.
 func writeAtomic(dst string, write func(tmp string) error) error {
-	tmp := filepath.Join(filepath.Dir(dst), ".ovnfs-apply-"+filepath.Base(dst))
-	_ = os.Remove(tmp)
+	dir, err := os.MkdirTemp(filepath.Dir(dst), ".ovnfs-apply-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dir)
+	tmp := filepath.Join(dir, "file")
 	if err := write(tmp); err != nil {
 		os.Remove(tmp)
 		return err

@@ -22,6 +22,7 @@ import (
 	"github.com/stencil-hq/ovnfs/api"
 	"github.com/stencil-hq/ovnfs/peer"
 	"github.com/stencil-hq/ovnfs/store"
+	"golang.org/x/sys/unix"
 )
 
 func touchPeer(t *testing.T) *net.UnixListener {
@@ -235,9 +236,14 @@ func TestApplyTouchPartialWrite(t *testing.T) {
 	checkout := f.newCheckout(dir, "c").Checkout
 	f.put("c", "a.txt", "new")
 	f.put("c", "z.txt", "new")
-	// The first rename succeeds, but a non-empty directory occupies the
-	// second temporary destination, making its replacement fail.
-	write(t, filepath.Join(dir, ".ovnfs-apply-z.txt", "entry"), "occupied")
+	// The first rename succeeds, but the second destination is now a pipe.
+	z := filepath.Join(dir, "z.txt")
+	if err := os.Remove(z); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(z, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	l := touchPeer(t)
 	check := recordChanges(t, l, f, "c", false)
 	if _, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "c", Touch: testTouchRoute(l)}); err == nil {
