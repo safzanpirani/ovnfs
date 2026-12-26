@@ -360,6 +360,10 @@ func TestLandRefusesUncommittedChanges(t *testing.T) {
 			f.commit("change", map[string]string{"a.txt": "ONE\ntwo\nthree\n"})
 			f.put("work", "a.txt", "ONE\ntwo\nthree, uncommitted\n")
 		}},
+		{name: "deleted after add", skipDirty: true, message: "uncommitted changes in new.txt on top of the commits", prepare: func(f *landFixture) {
+			f.commit("add", map[string]string{"new.txt": "keep me\n"})
+			f.remove("work", "new.txt")
+		}},
 		{name: "no commit", message: "`ovnfs apply work`", prepare: func(f *landFixture) {
 			f.put("work", "b.txt", "uncommitted b\n")
 		}},

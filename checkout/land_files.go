@@ -128,8 +128,9 @@ func (r *Registry) uncommitted(h *checkoutRecord, l *landFiles) (landed, left []
 		}
 	}
 	for p := range l.head {
-		// A path deliberately omitted by the projection isn't a deletion.
-		if f := live.files[p]; (f.ID == "" || f.Mode == store.ModeDir) && base[p].ID != "" && own(p, f) {
+		// A path omitted by the projection isn't a deletion. A path the
+		// incoming commits added can be deleted even without a base leaf.
+		if f := live.files[p]; (f.ID == "" || f.Mode == store.ModeDir) && (base[p].ID != "" || l.includes(p)) && own(p, f) {
 			note(p)
 		}
 	}
