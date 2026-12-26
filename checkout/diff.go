@@ -714,6 +714,10 @@ func (r *Registry) mergeFiles(ctx context.Context, h *checkoutRecord, o mergeOpt
 	s := sides{ours: "in the source folder", theirs: "in the checkout",
 		labels: git.Labels{Ours: "folder", Base: "base", Theirs: "checkout " + h.meta.Name}}
 	allowMarkers := o.land == nil || !o.land.replayed
+	aliases, err := renameAliases(root, changes)
+	if err != nil {
+		return api.ApplyReply{}, coded(err)
+	}
 	// pass merges every change, writing unless dry, and records in bases what
 	// the folder took.
 	pass := func(dry bool, bases folderBases) (api.ApplyReply, error) {
@@ -721,6 +725,10 @@ func (r *Registry) mergeFiles(ctx context.Context, h *checkoutRecord, o mergeOpt
 		seen := map[string]bool{}
 		for _, c := range changes {
 			seen[c.Path] = true
+			old := aliases[c.Path]
+			if old != "" && c.Status == "D" {
+				continue // handled with the addition, in either path order
+			}
 			var held bool
 			var err error
 			if o.land == nil || !o.land.replayed {
@@ -728,7 +736,25 @@ func (r *Registry) mergeFiles(ctx context.Context, h *checkoutRecord, o mergeOpt
 			}
 			result, reason := unresolved, "conflict markers from a pull are not resolved in the checkout"
 			if err == nil && !held {
-				result, reason, err = r.applyOne(h, root, c.Path, from[c.Path], to[c.Path], baseRead, theirRead, s, dry, allowMarkers, o.changes)
+				base := from[c.Path]
+				if old != "" {
+					base = from[old]
+				}
+				if old != "" && path.Dir(old) != path.Dir(c.Path) {
+					result, reason = conflict, "parent directory spelling changed on a folding volume"
+				} else {
+					result, reason, err = r.applyOne(h, root, c.Path, base, to[c.Path], baseRead, theirRead, s, dry, allowMarkers && old == "", o.changes)
+				}
+				if old != "" && err == nil && (result == applied || result == skipped || result == merged) {
+					if !dry {
+						err = hostfile.Rename(filepath.Join(root, filepath.FromSlash(old)), filepath.Join(root, filepath.FromSlash(c.Path)))
+					}
+					report(&reply, api.Change{Path: old, Status: "D"}, applied, "")
+					bases.afterApply(old, store.File{}, applied)
+					if result == skipped {
+						result = applied
+					}
+				}
 			}
 			if err != nil {
 				return api.ApplyReply{}, coded(fmt.Errorf("%s: %w", c.Path, err))

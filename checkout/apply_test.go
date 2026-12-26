@@ -108,6 +108,32 @@ func TestApplyWhenFolderDirectoryBecameSymlink(t *testing.T) {
 	}
 }
 
+func TestApplyRenameAlias(t *testing.T) {
+	for _, names := range [][2]string{{"file", "File"}, {"File", "file"}, {"caf\u00e9", "cafe\u0301"}} {
+		old, next := names[0], names[1]
+		t.Run(old, func(t *testing.T) {
+			f := newFixture(t)
+			dir := folder(t, map[string]string{old: "draft\n"})
+			f.newCheckout(dir, "c")
+			f.remove("c", old)
+			f.put("c", next, "draft\n")
+			for _, dry := range []bool{true, false} {
+				a, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "c", Atomic: true, DryRun: dry})
+				if err != nil || len(a.Conflicts) != 0 || len(a.Applied) != 2 {
+					t.Errorf("apply (dry=%v) = %+v, %v", dry, a, err)
+				}
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 || entries[0].Name() != next {
+				t.Errorf("after rename %q to %q: %v, %v", old, next, entries, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(dir, next)); err != nil || string(data) != "draft\n" {
+				t.Errorf("renamed file = %q, %v", data, err)
+			}
+		})
+	}
+}
+
 // TestApplyAgainStartsFromWhatTheFolderTook checks that a second apply, also
 // after a restart, merges against the versions the first one brought into the
 // folder: a line applied and then edited again does not conflict with itself,
