@@ -785,9 +785,35 @@ func (r *Registry) holdsPullMarkers(h *checkoutRecord, bases folderBases, p stri
 	return hasMarkers(data), err
 }
 
+// A directory captured at open may since have become a symlink. Lstat on
+// the leaf alone would follow it and merge into an unrelated folder.
+func folderParentLink(root, p string) (bool, error) {
+	for {
+		part, rest, more := strings.Cut(p, "/")
+		if !more {
+			return false, nil
+		}
+		root = filepath.Join(root, part)
+		info, err := hostfile.Lstat(root)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return true, nil
+		}
+		p = rest
+	}
+}
+
 // applyOne brings one path of the folder to the checkout's version when that is safe,
 // writing conflict markers where both sides changed the same lines of a text file.
 func (r *Registry) applyOne(h *checkoutRecord, root, p string, base, theirs store.File, baseRead, theirRead func(string, store.OID) ([]byte, error), s sides, dry, allowMarkers bool, changes *changeLog) (outcome, string, error) {
+	if link, err := folderParentLink(root, p); err != nil || link {
+		return conflict, "parent is a symlink in the source folder", err
+	}
 	dst := filepath.Join(root, filepath.FromSlash(p))
 	ours, isDir, err := leafAt(dst)
 	if err != nil {

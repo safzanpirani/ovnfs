@@ -64,6 +64,34 @@ func TestApplyConcurrentKeepsEveryEdit(t *testing.T) {
 	}
 }
 
+func TestApplyWhenFolderDirectoryBecameSymlink(t *testing.T) {
+	isolateGit(t)
+	f := newFixture(t)
+	dir := folder(t, map[string]string{"pkg/file": "old\n"})
+	f.newCheckout(dir, "c")
+	f.put("c", "pkg/file", "edited\n")
+	f.put("c", "pkg/new", "added\n")
+	other := folder(t, map[string]string{"file": "old\n"})
+	if err := os.Rename(filepath.Join(dir, "pkg"), filepath.Join(dir, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(dir, "pkg")); err != nil {
+		t.Skip(err)
+	}
+	for _, dry := range []bool{true, false} {
+		a, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "c", DryRun: dry})
+		if err != nil || len(a.Conflicts) != 2 || len(a.Applied) != 0 {
+			t.Errorf("apply (dry=%v) = %+v, %v; want two conflicts", dry, a, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(other, "file")); err != nil || string(data) != "old\n" {
+		t.Errorf("symlink target changed: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "new")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new file through symlink: %v", err)
+	}
+}
+
 // TestApplyAgainStartsFromWhatTheFolderTook checks that a second apply, also
 // after a restart, merges against the versions the first one brought into the
 // folder: a line applied and then edited again does not conflict with itself,

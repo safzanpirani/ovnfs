@@ -118,6 +118,24 @@ func TestPullFolderMergesWhatTheFolderChanged(t *testing.T) {
 	}
 }
 
+func TestPullFolderDirectoryBecameSymlink(t *testing.T) {
+	isolateGit(t)
+	f := newFixture(t)
+	dir := folder(t, map[string]string{"pkg/file": "old\n"})
+	f.newCheckout(dir, "c")
+	other := folder(t, map[string]string{"file": "unrelated\n"})
+	if err := os.RemoveAll(filepath.Join(dir, "pkg")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(dir, "pkg")); err != nil {
+		t.Skip(err)
+	}
+	p, err := f.reg.PullFolder(t.Context(), api.PullArgs{Checkout: "c"})
+	if err != nil || len(p.Conflicts) == 0 || f.read("c", "pkg/file") == "unrelated\n" {
+		t.Fatalf("pulled through a folder symlink: %+v, %v", p, err)
+	}
+}
+
 // TestPullFolderAfterApply checks that a pull takes what an apply left in the
 // folder as already shared: the folder's later edit arrives without the
 // applied lines merging into the checkout a second time, and the line the

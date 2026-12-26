@@ -124,6 +124,12 @@ func (r *Registry) pullFolder(ctx context.Context, h *checkoutRecord, args api.P
 		fail := func(err error) (api.PullReply, []string, error) {
 			return api.PullReply{}, placed, coded(fmt.Errorf("%s: %w", c.Path, err))
 		}
+		if link, err := folderParentLink(root, c.Path); err != nil {
+			return fail(err)
+		} else if link {
+			report(&reply.ApplyReply, c, conflict, "parent is a symlink in the source folder")
+			continue
+		}
 		// The capture named the path; the file read now is what merges. A
 		// directory there means the file itself is gone.
 		theirs, incoming, err := folderLeaf(filepath.Join(root, filepath.FromSlash(c.Path)))
