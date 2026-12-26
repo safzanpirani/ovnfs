@@ -723,6 +723,7 @@ func (r *Registry) mergeFiles(ctx context.Context, h *checkoutRecord, o mergeOpt
 	pass := func(dry bool, bases folderBases) (api.ApplyReply, error) {
 		reply := api.ApplyReply{Source: root, Applied: []api.Change{}, Merged: []string{}, Conflicts: []api.Conflict{}}
 		seen := map[string]bool{}
+		var removed map[string]bool
 		for _, c := range changes {
 			seen[c.Path] = true
 			old := aliases[c.Path]
@@ -740,7 +741,11 @@ func (r *Registry) mergeFiles(ctx context.Context, h *checkoutRecord, o mergeOpt
 				if old != "" {
 					base = from[old]
 				}
-				if old != "" && path.Dir(old) != path.Dir(c.Path) {
+				// In preflight a file to be replaced by a directory is still
+				// on disk. Its incoming children will have no destination yet.
+				if len(removed) != 0 && belowRemoved(removed, c.Path) {
+					result, reason = applied, ""
+				} else if old != "" && path.Dir(old) != path.Dir(c.Path) {
 					result, reason = conflict, "parent directory spelling changed on a folding volume"
 				} else {
 					result, reason, err = r.applyOne(h, root, c.Path, base, to[c.Path], baseRead, theirRead, s, dry, allowMarkers && old == "", o.changes)
@@ -761,6 +766,12 @@ func (r *Registry) mergeFiles(ctx context.Context, h *checkoutRecord, o mergeOpt
 			}
 			report(&reply, c, result, reason)
 			bases.afterApply(c.Path, to[c.Path], result)
+			if dry && c.Status == "D" && result == applied {
+				if removed == nil {
+					removed = make(map[string]bool)
+				}
+				removed[c.Path] = true
+			}
 		}
 		err := reportPending(&reply, bases.marked, seen, func(p string) (bool, error) {
 			if o.land != nil && !o.land.includes(p) {
@@ -811,6 +822,15 @@ func (r *Registry) holdsPullMarkers(h *checkoutRecord, bases folderBases, p stri
 	return hasMarkers(data), err
 }
 
+func belowRemoved(removed map[string]bool, p string) bool {
+	for parent := path.Dir(p); parent != "."; parent = path.Dir(parent) {
+		if removed[parent] {
+			return true
+		}
+	}
+	return false
+}
+
 // A directory captured at open may since have become a symlink. Lstat on
 // the leaf alone would follow it and merge into an unrelated folder.
 func folderParentLink(root, p string) (bool, error) {
@@ -846,6 +866,9 @@ func (r *Registry) applyOne(h *checkoutRecord, root, p string, base, theirs stor
 		return 0, "", err
 	}
 	if isDir {
+		if theirs.ID == "" {
+			return skipped, "", nil // the file is already gone; keep the directory
+		}
 		return conflict, "is a directory in the source folder", nil
 	}
 	if ours == theirs {

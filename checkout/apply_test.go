@@ -490,3 +490,21 @@ func TestApplyKeepsTheFoldersExecutableBit(t *testing.T) {
 	}
 	checkHostFile(t, filepath.Join(dir, "run.sh"), "new\n", true)
 }
+
+func TestApplyFileReplacedByDirectory(t *testing.T) {
+	f := newFixture(t)
+	dir := folder(t, map[string]string{"pkg": "old"})
+	f.newCheckout(dir, "c")
+	f.remove("c", "pkg")
+	f.put("c", "pkg/item", "new")
+	for i, args := range []api.ApplyArgs{{DryRun: true}, {Atomic: true}, {}, {}} {
+		args.Checkout = "c"
+		a, err := f.reg.Apply(t.Context(), args)
+		if err != nil || len(a.Conflicts) != 0 || (i < 2 && len(a.Applied) != 2) || (i >= 2 && len(a.Applied) != 0) {
+			t.Errorf("pass %d: apply = %+v, %v", i, a, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "pkg", "item")); err != nil || string(data) != "new" {
+		t.Errorf("pkg/item = %q, %v", data, err)
+	}
+}
