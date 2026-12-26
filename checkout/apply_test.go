@@ -130,6 +130,14 @@ func TestApplyRenameAlias(t *testing.T) {
 			if data, err := os.ReadFile(filepath.Join(dir, next)); err != nil || string(data) != "draft\n" {
 				t.Errorf("renamed file = %q, %v", data, err)
 			}
+			write(t, filepath.Join(dir, next), "reviewed\n")
+			p, err := f.reg.PullFolder(t.Context(), api.PullArgs{Checkout: "c"})
+			if err != nil || len(p.Conflicts) != 0 || !slices.Equal(changed(p.Applied), []string{"M " + next}) {
+				t.Fatalf("pull after rename = %+v, %v", p, err)
+			}
+			if got := f.read("c", next); got != "reviewed\n" {
+				t.Errorf("after pull: %q", got)
+			}
 		})
 	}
 }

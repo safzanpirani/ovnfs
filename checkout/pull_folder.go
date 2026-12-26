@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,23 +109,19 @@ func (r *Registry) pullFolder(ctx context.Context, h *checkoutRecord, args api.P
 	reply = api.PullReply{Folder: root, Source: filepath.Join(r.config.Mount, args.Checkout), Applied: []api.Change{}, Merged: []string{}, Conflicts: []api.Conflict{}}
 	s := sides{ours: "in the checkout", theirs: "in the source folder",
 		labels: git.Labels{Ours: "checkout " + h.meta.Name, Base: "base", Theirs: "folder"}}
-	// held is the folder as the checkout last took it, which tells the paths
-	// the folder changed since; against is what each of those merges from.
-	held, against := maps.Clone(capture), capture
-	bases.over(held, false)
+	// Compare exact names against the latest agreement. Looking up an
+	// already-applied deletion by its old spelling can read a different
+	// entry on a case- or normalization-insensitive volume.
+	against := capture
 	bases.over(against, true)
-	// A user can undo an apply all the way back to held. Compare that
-	// path with what the folder took, including additions and deletions.
 	for p := range bases.applied {
-		if held[p] == now[p] {
-			held[p] = against[p]
-			if held[p].ID == "" {
-				delete(held, p)
-			}
+		if now[p] == against[p] {
+			// An unchanged applied path is now shared for Diff as well.
+			bases.afterPull(p, now[p], skipped)
 		}
 	}
 	seen := map[string]bool{}
-	for _, c := range compare(held, now) {
+	for _, c := range compare(against, now) {
 		if err := checkContext(ctx); err != nil {
 			return api.PullReply{}, placed, err
 		}
