@@ -823,21 +823,17 @@ func (r *Registry) applyOne(h *checkoutRecord, root, p string, base, theirs stor
 	if err != nil {
 		return 0, "", err
 	}
-	result, o, reason := mergeText(s.labels, current, baseData, theirData, why)
+	next := mergeMode(base, ours, theirs)
+	result, o, reason := mergeText(s.labels, current, baseData, theirData, next.Mode != ours.Mode, why)
 	if !allowMarkers && o == marked {
 		return conflict, reason, nil
 	}
 	if dry || (o != merged && o != marked) {
 		return o, reason, nil
 	}
-	// The text merge does not merge the executable bit. Keep the folder's
-	// change when the incoming version left that bit alone.
-	if theirs.Mode == base.Mode {
-		theirs.Mode = ours.Mode
-	}
-	err = writeAtomic(dst, func(tmp string) error { return os.WriteFile(tmp, result, modeOf(theirs)) })
+	err = writeAtomic(dst, func(tmp string) error { return os.WriteFile(tmp, result, modeOf(next)) })
 	if err == nil {
-		changes.record(dst, leafBytes{ours, current}, leafBytes{theirs, result})
+		changes.record(dst, leafBytes{ours, current}, leafBytes{next, result})
 	}
 	return o, reason, err
 }
