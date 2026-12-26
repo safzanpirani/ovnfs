@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -86,7 +87,29 @@ func (r *Registry) staleIndexClean(ctx context.Context, h *checkoutRecord, head 
 	if err != nil {
 		return false, err
 	}
-	return private.IndexMatches(ctx, head)
+	if clean, err := private.IndexMatches(ctx, head); !clean || err != nil {
+		return clean, err
+	}
+	// Each absorbed module has an index of its own. Its gitlink and HEAD
+	// can both be unchanged while that index holds the only copy of a draft.
+	modules, err := git.ModuleGitdirs(private.GitDir)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range modules {
+		module, err := git.OpenPrivate(filepath.Join(private.GitDir, filepath.FromSlash(m)))
+		if err != nil {
+			return false, err
+		}
+		tip, err := module.Head(ctx)
+		if err != nil {
+			return false, err
+		}
+		if clean, err := module.IndexMatches(ctx, tip); !clean || err != nil {
+			return clean, err
+		}
+	}
+	return true, nil
 }
 
 // markStale marks h stale once an apply or land left its folder holding all

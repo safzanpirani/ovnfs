@@ -118,6 +118,36 @@ func TestPullFolderMergesWhatTheFolderChanged(t *testing.T) {
 	}
 }
 
+func TestPullFolderCaseRename(t *testing.T) {
+	for _, names := range [][2]string{{"file", "File"}, {"File", "file"}} {
+		old, next := names[0], names[1]
+		t.Run(old, func(t *testing.T) {
+			f := newFixture(t)
+			dir := folder(t, map[string]string{old: "draft\n"})
+			f.newCheckout(dir, "clean")
+			f.newCheckout(dir, "dirty")
+			f.put("dirty", old, "checkout edit\n")
+			if err := os.Rename(filepath.Join(dir, old), filepath.Join(dir, next)); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dir, next), "reviewed\n")
+			for _, dry := range []bool{true, false} {
+				p, err := f.reg.PullFolder(t.Context(), api.PullArgs{Checkout: "clean", DryRun: dry})
+				if err != nil || len(p.Conflicts) != 0 || len(p.Applied) != 2 {
+					t.Fatalf("pull (dry=%v) = %+v, %v", dry, p, err)
+				}
+			}
+			if got := f.read("clean", next); got != "reviewed\n" || f.read("clean", old) != "<absent>" {
+				t.Fatalf("after pull %s = %q, %s = %q", next, got, old, f.read("clean", old))
+			}
+			p, err := f.reg.PullFolder(t.Context(), api.PullArgs{Checkout: "dirty"})
+			if err != nil || len(p.Conflicts) == 0 || f.read("dirty", old) != "checkout edit\n" {
+				t.Fatalf("pull over a local edit = %+v, %v", p, err)
+			}
+		})
+	}
+}
+
 func TestPullFolderDirectoryBecameSymlink(t *testing.T) {
 	isolateGit(t)
 	f := newFixture(t)

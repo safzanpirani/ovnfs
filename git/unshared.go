@@ -24,6 +24,8 @@ type Unshared struct {
 // kept by any ref of r that reaches it, except the tracking refs of r's remote for this
 // checkout, which go with it (see SetCheckoutRemotes), and by the checkout's
 // own tracking refs of other remotes, which a push or a fetch there moved.
+// For a module initialized only in the checkout, r may be nil: only those
+// remote-tracking refs can then prove that another repository keeps a commit.
 //
 // Only commits in the checkout's own object store count. One it borrows from
 // r was not made there, wherever r's refs have moved since, and one copied
@@ -142,22 +144,24 @@ func (r *Repo) keptCommits(ctx context.Context, db *object.DB, src *repo.Reposit
 			roots = append(roots, id)
 		}
 	}
-	folder, err := r.repo.Refs().List("refs/")
-	if err != nil {
-		return nil, err
-	}
-	doomed := trackingPrefix(name)
-	for _, ref := range folder {
-		if !ref.Symbolic() && !strings.HasPrefix(ref.Name, doomed) {
-			add(ref.ID)
+	if r != nil {
+		folder, err := r.repo.Refs().List("refs/")
+		if err != nil {
+			return nil, err
 		}
-	}
-	head, err := r.repo.Refs().Resolve("HEAD")
-	switch {
-	case err == nil:
-		add(head.ID)
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, err
+		doomed := trackingPrefix(name)
+		for _, ref := range folder {
+			if !ref.Symbolic() && !strings.HasPrefix(ref.Name, doomed) {
+				add(ref.ID)
+			}
+		}
+		head, err := r.repo.Refs().Resolve("HEAD")
+		switch {
+		case err == nil:
+			add(head.ID)
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, err
+		}
 	}
 	pushed, err := src.Refs().List("refs/remotes/")
 	if err != nil {

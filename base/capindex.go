@@ -32,7 +32,7 @@ import (
 //
 //	header  magic; node count u32; CRC-32 of meta u32; paths offset, paths
 //	        length, meta offset, meta length u64; log2 of the table's slots
-//	        u32; 4 reserved bytes
+//	        u32; stat extension bytes per node u32 (previously reserved)
 //	nodes   nodeSize bytes per node, breadth first from the root (node 0):
 //	        path offset u32, path length u32, name length u16 (the name ends
 //	        the path), kind u8, class u8 (index into rootClasses), first child
@@ -45,28 +45,29 @@ import (
 //	        top bits; blob repository u32
 //	        (1-based into meta's list, 0: none), with attrLFS in the top bit;
 //	        nanoseconds u32, with attrInfo and attrMtime in the
-//	        top bits; seconds i64; size i64; inode u64; change time in
-//	        Unix nanoseconds i64; permission bits u32 (the last two fields
-//	        are absent in version 3)
+//	        top bits; seconds i64; size i64; inode u64
 //	table   open-addressed hash table of every node's path (pathHash),
 //	        probed linearly: per slot, node+1 u32 (0: empty) and the hash's
 //	        top 32 bits. An exact lookup costs a hash, a slot and one path
 //	        comparison instead of a binary search per directory.
 //	paths   the nodes' full root-relative paths, concatenated
 //	meta    varints: root; tree; repositories (path, head, index, module);
-//	        blob repository names; roots (sorted paths, each with its class)
+//	        blob repository names; roots (sorted paths, each with its class);
+//	        optional change time in Unix nanoseconds i64 and permission bits
+//	        u32 per node. Older version 3 readers stop after the counted
+//	        roots and ignore this suffix.
 //
 // A path the capture holds no source at (kindNone) is in the index only as a
 // root, a path with stat data, a tracked path, or an ancestor of one; to a
 // view it does not exist unless it is a root.
 const (
 	captureIndexFile = "capture.idx"
-	captureMagic     = "ovnfs-capture-4\n"
-	captureMagicV3   = "ovnfs-capture-3\n"
+	captureMagic     = "ovnfs-capture-3\n"
+	captureMagicV4   = "ovnfs-capture-4\n" // short-lived build with inline stat records
 	headerSize       = 64
 	nodeSize         = 24
-	attrSize         = 68
-	attrSizeV3       = 56
+	attrSize         = 56
+	statSize         = 12
 	nameLimit        = 1<<16 - 1
 	sectionLimit     = 1<<32 - 1
 )
@@ -113,6 +114,7 @@ type captureIndex struct {
 	m        *mapping
 	nodes    uint32
 	attrSize int
+	stats    int // offset of the optional stat records; zero for an unextended capture
 	table    []byte
 	mask     uint64 // slots in table - 1
 	paths    []byte
@@ -172,8 +174,8 @@ func parseCaptureIndex(data []byte) (*captureIndex, error) {
 	switch string(data[:len(captureMagic)]) {
 	case captureMagic:
 		stride = attrSize
-	case captureMagicV3:
-		stride = attrSizeV3
+	case captureMagicV4:
+		stride = attrSize + statSize
 	default:
 		return nil, errCorruptIndex
 	}
@@ -194,6 +196,14 @@ func parseCaptureIndex(data []byte) (*captureIndex, error) {
 		return nil, errCorruptIndex
 	}
 	x := &captureIndex{data: data, nodes: nodes, attrSize: stride, table: data[tableOff:pathsOff], mask: 1<<tableBits - 1, paths: data[pathsOff : pathsOff+pathsLen]}
+	if extra := le.Uint32(data[60:]); extra != 0 {
+		length := uint64(nodes) * statSize
+		if extra != statSize || stride != attrSize || length > metaLen {
+			return nil, errCorruptIndex
+		}
+		x.stats = len(data) - int(length)
+		meta = data[metaOff:x.stats]
+	}
 	d := metaDecoder{buf: meta}
 	x.root, x.tree = d.str(), store.OID(d.str())
 	x.repos = make([]source.Repo, d.count())
@@ -427,9 +437,13 @@ func (x *captureIndex) info(n uint32) (source.Info, bool) {
 		return source.Info{}, false
 	}
 	info := source.Info{Size: int64(x.u64(at + 40)), Ino: x.u64(at + 48)}
-	if x.attrSize == attrSize {
-		info.Ctime = int64(x.u64(at + 56))
-		info.Perm = os.FileMode(x.u32(at + 64)).Perm()
+	if x.stats != 0 {
+		stat := x.stats + int(n)*statSize
+		info.Ctime = int64(x.u64(stat))
+		info.Perm = os.FileMode(x.u32(stat + 8)).Perm()
+	} else if x.attrSize > attrSize {
+		info.Ctime = int64(x.u64(at + attrSize))
+		info.Perm = os.FileMode(x.u32(at + attrSize + 8)).Perm()
 	}
 	if nanos&attrMtime != 0 {
 		info.Mtime = time.Unix(int64(x.u64(at+32)), int64(nanos&attrNanos)).UTC()
@@ -697,7 +711,8 @@ func (t *captureTree) write(f *os.File, res *source.Result) error {
 	}
 	origins := map[string]uint32{}
 	var originList []string
-	for _, i := range t.order {
+	stats := make([]byte, len(t.order)*statSize)
+	for n, i := range t.order {
 		p := t.paths[i]
 		clear(rec[:])
 		mode := uint32(t.repo[i]) << attrTrackedShift
@@ -735,8 +750,8 @@ func (t *captureTree) write(f *os.File, res *source.Result) error {
 			le.PutUint32(rec[28:], nanos)
 			le.PutUint64(rec[40:], uint64(info.Size))
 			le.PutUint64(rec[48:], info.Ino)
-			le.PutUint64(rec[56:], uint64(info.Ctime))
-			le.PutUint32(rec[64:], uint32(info.Perm))
+			le.PutUint64(stats[n*statSize:], uint64(info.Ctime))
+			le.PutUint32(stats[n*statSize+8:], uint32(info.Perm))
 		}
 		if _, err := w.Write(rec[:]); err != nil {
 			return err
@@ -795,18 +810,22 @@ func (t *captureTree) write(f *os.File, res *source.Result) error {
 	if _, err := w.Write(meta.buf); err != nil {
 		return err
 	}
+	if _, err := w.Write(stats); err != nil {
+		return err
+	}
 	if err := w.Flush(); err != nil {
 		return err
 	}
 	var h [headerSize]byte
 	copy(h[:], captureMagic)
 	le.PutUint32(h[16:], uint32(len(t.order)))
-	le.PutUint32(h[20:], crc32.ChecksumIEEE(meta.buf))
+	le.PutUint32(h[20:], crc32.Update(crc32.ChecksumIEEE(meta.buf), crc32.IEEETable, stats))
 	le.PutUint64(h[24:], pathsOff)
 	le.PutUint64(h[32:], pathsLen)
 	le.PutUint64(h[40:], metaOff)
-	le.PutUint64(h[48:], uint64(len(meta.buf)))
+	le.PutUint64(h[48:], uint64(len(meta.buf)+len(stats)))
 	le.PutUint32(h[56:], uint32(bits))
+	le.PutUint32(h[60:], statSize)
 	_, err := f.WriteAt(h[:], 0)
 	return err
 }

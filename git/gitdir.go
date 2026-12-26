@@ -151,7 +151,7 @@ func (r *Repo) LinkHooks(gitdir string) error {
 // checkout it ran in, and each restored directory must serve the checkout whose
 // .git file points at it.
 func UnsetModuleWorktrees(gitdir string) error {
-	modules, err := moduleGitdirs(gitdir)
+	modules, err := ModuleGitdirs(gitdir)
 	if err != nil {
 		return err
 	}
@@ -166,11 +166,11 @@ func UnsetModuleWorktrees(gitdir string) error {
 	return nil
 }
 
-// moduleGitdirs lists the submodule git directories below gitdir where git keeps
+// ModuleGitdirs lists the submodule git directories below gitdir where git keeps
 // them, modules/<name> and recursively <module>/modules/<name>, as slash paths
 // relative to gitdir. A name may hold slashes, so any directory below modules/
 // holding a HEAD file is a git directory and any other is walked through.
-func moduleGitdirs(gitdir string) ([]string, error) {
+func ModuleGitdirs(gitdir string) ([]string, error) {
 	var found []string
 	var walk func(dir, rel string) error
 	walk = func(dir, rel string) error {

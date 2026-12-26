@@ -3,6 +3,7 @@ package base
 import (
 	"context"
 	"encoding/binary"
+	"hash/crc32"
 	"io"
 	"math"
 	"os"
@@ -152,20 +153,14 @@ func TestCaptureIndexV3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Drop the new fields from each record and move the following sections.
+	// Remove the optional suffix to reproduce an original version 3 capture.
 	le := binary.LittleEndian
 	count := int(le.Uint32(data[16:]))
-	start := headerSize + count*nodeSize
-	old := data[:start]
-	for i := range count {
-		at := start + i*attrSize
-		old = append(old, data[at:at+attrSizeV3]...)
-	}
-	old = append(old, data[start+count*attrSize:]...)
-	copy(old, captureMagicV3)
-	for _, at := range []int{24, 40} {
-		le.PutUint64(old[at:], le.Uint64(old[at:])-uint64(len(data)-len(old)))
-	}
+	old := data[:len(data)-count*statSize]
+	meta := old[le.Uint64(old[40:]):]
+	le.PutUint32(old[20:], crc32.ChecksumIEEE(meta))
+	le.PutUint64(old[48:], uint64(len(meta)))
+	le.PutUint32(old[60:], 0)
 	// Do not replace a file the base still has mapped.
 	c.StateDir = t.TempDir()
 	if err := os.WriteFile(filepath.Join(c.StateDir, captureIndexFile), old, 0o600); err != nil {

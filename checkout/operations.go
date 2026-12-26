@@ -1542,23 +1542,31 @@ func (r *Registry) keepCommits(ctx context.Context, name string) error {
 	if held.Commits == 0 {
 		// Removing the root also removes every absorbed module's private
 		// refs. A gitlink in the parent does not preserve their objects.
-		for _, sub := range submodules(h.base.view) {
-			dir := filepath.Join(gitdir, filepath.FromSlash(sub.Module))
-			if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-				continue
-			} else if err != nil {
-				return coded(err)
-			}
-			module := h.base.view.Domains().Repo(sub.Path)
-			if module == nil {
-				return failure("conflict", "cannot check private commits in %s of checkout %s", sub.Path, name)
+		// A checkout can also initialize modules that were absent at new.
+		modules, err := git.ModuleGitdirs(gitdir)
+		if err != nil {
+			return coded(err)
+		}
+		for _, m := range modules {
+			dir := filepath.Join(gitdir, filepath.FromSlash(m))
+			label := m
+			var module *git.Repo
+			for _, sub := range h.base.view.Repos() {
+				if sub.Module == m {
+					label = sub.Path
+					module = h.base.view.Domains().Repo(sub.Path)
+					if module == nil {
+						return failure("conflict", "cannot check private commits in %s of checkout %s", label, name)
+					}
+					break
+				}
 			}
 			pending, err := module.Unshared(ctx, name, dir)
 			if err != nil {
-				return coded(fmt.Errorf("checking checkout %s module %s: %w", name, sub.Path, err))
+				return coded(fmt.Errorf("checking checkout %s module %s: %w", name, label, err))
 			}
 			if pending.Commits != 0 {
-				return failure("conflict", "checkout %s holds private commits in %s including %.12s %q; preserve them in that repository before removing the checkout", name, sub.Path, pending.Tip, pending.Subject)
+				return failure("conflict", "checkout %s holds private commits in %s including %.12s %q; preserve them in that repository before removing the checkout", name, label, pending.Tip, pending.Subject)
 			}
 		}
 		return nil
@@ -1580,7 +1588,7 @@ func (r *Registry) keepCommits(ctx context.Context, name string) error {
 	if origin != "" {
 		note += fmt.Sprintf("; this checkout started from %s, and inherited commits can count too", origin)
 	}
-	return failure("conflict", "checkout %s holds %s: `ovnfs land %s` or `ovnfs apply %s --branch NAME` can preserve the original commits; `ovnfs rm %s --force` discards %s%s",
+	return failure("conflict", "checkout %s holds %s: `ovnfs land %s` or `ovnfs apply %s --branch NAME` preserves HEAD, not stashes; check `git stash list` there and save any private stashes separately; `ovnfs rm %s --force` discards %s%s",
 		name, what, name, name, name, them, note)
 }
 

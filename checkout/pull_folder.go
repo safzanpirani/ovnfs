@@ -121,7 +121,12 @@ func (r *Registry) pullFolder(ctx context.Context, h *checkoutRecord, args api.P
 		}
 	}
 	seen := map[string]bool{}
-	for _, c := range compare(against, now) {
+	delta := compare(against, now)
+	aliases, err := renameAliases(root, delta)
+	if err != nil {
+		return api.PullReply{}, placed, coded(err)
+	}
+	for _, c := range delta {
 		if err := checkContext(ctx); err != nil {
 			return api.PullReply{}, placed, err
 		}
@@ -135,11 +140,26 @@ func (r *Registry) pullFolder(ctx context.Context, h *checkoutRecord, args api.P
 			report(&reply.ApplyReply, c, conflict, "parent is a symlink in the source folder")
 			continue
 		}
-		// The capture named the path; the file read now is what merges. A
-		// directory there means the file itself is gone.
-		theirs, incoming, err := folderLeaf(filepath.Join(root, filepath.FromSlash(c.Path)))
-		if err != nil {
-			return fail(err)
+		// A case-only rename still answers a lookup of the deleted name.
+		// Never copy that entry twice or write through a dirty old alias.
+		other := aliases[c.Path]
+		if other != "" && c.Status == "A" {
+			old, _, dir, err := overlayLeaf(h.fs, other)
+			if err != nil {
+				return fail(err)
+			}
+			if dir || old.ID != "" && old != against[other] {
+				report(&reply.ApplyReply, c, conflict, "renamed in the source folder but changed in the checkout")
+				continue
+			}
+		}
+		var theirs store.File
+		var incoming []byte
+		if other == "" || c.Status != "D" {
+			theirs, incoming, err = folderLeaf(filepath.Join(root, filepath.FromSlash(c.Path)))
+			if err != nil {
+				return fail(err)
+			}
 		}
 		base := against[c.Path]
 		o, reason, next := skipped, "", leafBytes{theirs, incoming}

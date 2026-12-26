@@ -140,6 +140,55 @@ func newLinkedMountFixture(t *testing.T) *fixture {
 	return f
 }
 
+func TestPurgeKeepsPrivateSubmoduleIndex(t *testing.T) {
+	f := newFixture(t)
+	app := submoduleRepo(t)
+	f.purgeAfter(time.Hour)
+	f.newCheckout(app, "work")
+	sub := filepath.Join(f.export("work"), "vendor", "sub")
+	a, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "work"})
+	if err != nil || a.Purge.IsZero() {
+		t.Fatalf("clean apply = %+v, %v; want a purge time", a, err)
+	}
+	write(t, filepath.Join(sub, "draft"), "only in the index\n")
+	gitRun(t, sub, "add", "draft")
+	if err := os.Remove(filepath.Join(sub, "draft")); err != nil {
+		t.Fatal(err)
+	}
+	f.reg.purgeStale(t.Context(), a.Purge)
+	if got := gitRun(t, sub, "show", ":draft"); got != "only in the index" {
+		t.Fatalf("staged content after purge = %q", got)
+	}
+	if a, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "work"}); err != nil || !a.Purge.IsZero() {
+		t.Fatalf("apply with staged submodule draft = %+v, %v; want no purge", a, err)
+	}
+}
+
+func TestRmKeepsNewlyInitializedModule(t *testing.T) {
+	f := newFixture(t)
+	app := submoduleRepo(t)
+	gitRun(t, app, "submodule", "deinit", "-q", "-f", "vendor/sub")
+	f.purgeAfter(time.Hour)
+	f.newCheckout(app, "work")
+	work := f.export("work")
+	gitRun(t, work, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q")
+	sub := filepath.Join(work, "vendor", "sub")
+	a, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "work"})
+	if err != nil || a.Purge.IsZero() {
+		t.Fatalf("unchanged clone = %+v, %v; want a purge time", a, err)
+	}
+	gitRun(t, sub, "commit", "-q", "--allow-empty", "-m", "private draft")
+	tip := gitRun(t, sub, "rev-parse", "HEAD")
+	f.reg.purgeStale(t.Context(), a.Purge)
+	err = f.reg.Rm(t.Context(), api.RmArgs{Checkout: "work", KeepCommits: true})
+	if e, ok := errors.AsType[*Error](err); !ok || e.Code != "conflict" {
+		t.Fatalf("rm after submodule init and commit = %v, want refusal", err)
+	}
+	if got := gitRun(t, sub, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("submodule HEAD = %q, want %q", got, tip)
+	}
+}
+
 func TestRmKeepsPrivateSubmoduleCommit(t *testing.T) {
 	f := newFixture(t)
 	app := submoduleRepo(t)
