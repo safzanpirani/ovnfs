@@ -1534,11 +1534,33 @@ func (r *Registry) keepCommits(ctx context.Context, name string) error {
 	if !h.meta.Git || repo == nil {
 		return nil
 	}
-	held, err := repo.Unshared(ctx, name, r.gitdirPath(h.meta.dir()))
+	gitdir := r.gitdirPath(h.meta.dir())
+	held, err := repo.Unshared(ctx, name, gitdir)
 	if err != nil {
 		return coded(fmt.Errorf("checking checkout %s for commits only it keeps: %w", name, err))
 	}
 	if held.Commits == 0 {
+		// Removing the root also removes every absorbed module's private
+		// refs. A gitlink in the parent does not preserve their objects.
+		for _, sub := range submodules(h.base.view) {
+			dir := filepath.Join(gitdir, filepath.FromSlash(sub.Module))
+			if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return coded(err)
+			}
+			module := h.base.view.Domains().Repo(sub.Path)
+			if module == nil {
+				return failure("conflict", "cannot check private commits in %s of checkout %s", sub.Path, name)
+			}
+			pending, err := module.Unshared(ctx, name, dir)
+			if err != nil {
+				return coded(fmt.Errorf("checking checkout %s module %s: %w", name, sub.Path, err))
+			}
+			if pending.Commits != 0 {
+				return failure("conflict", "checkout %s holds private commits in %s including %.12s %q; preserve them in that repository before removing the checkout", name, sub.Path, pending.Tip, pending.Subject)
+			}
+		}
 		return nil
 	}
 	dir := h.base.view.Meta().Dir

@@ -140,6 +140,31 @@ func newLinkedMountFixture(t *testing.T) *fixture {
 	return f
 }
 
+func TestRmKeepsPrivateSubmoduleCommit(t *testing.T) {
+	f := newFixture(t)
+	app := submoduleRepo(t)
+	f.purgeAfter(time.Hour)
+	f.newCheckout(app, "work")
+	sub := filepath.Join(f.export("work"), "vendor", "sub")
+	gitRun(t, sub, "commit", "-q", "--allow-empty", "-m", "private draft")
+	tip := gitRun(t, sub, "rev-parse", "HEAD")
+	a, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "work"})
+	if err != nil || !a.Purge.IsZero() {
+		t.Errorf("apply with private submodule commit = %+v, %v; want no purge", a, err)
+	}
+	err = f.reg.Rm(t.Context(), api.RmArgs{Checkout: "work", KeepCommits: true})
+	if e, ok := errors.AsType[*Error](err); !ok || e.Code != "conflict" {
+		t.Fatalf("rm with private submodule commit = %v, want refusal", err)
+	}
+	if got := gitRun(t, sub, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("submodule HEAD = %q, want %q", got, tip)
+	}
+	gitRun(t, filepath.Join(app, "vendor", "sub"), "fetch", "-q", f.gitdir("work")+"/modules/vendor/sub", "HEAD:refs/heads/saved")
+	if err := f.reg.Rm(t.Context(), api.RmArgs{Checkout: "work", KeepCommits: true}); err != nil {
+		t.Fatalf("rm after preserving the commit: %v", err)
+	}
+}
+
 // TestSubmoduleGitdirs gives an absorbed submodule a private git directory below
 // the checkout's, which git in the submodule's directory uses; commits there never
 // reach the folder's .git/modules, a fork carries them, and rm removes them.

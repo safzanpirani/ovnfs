@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -104,15 +103,11 @@ func (r *Registry) markStale(ctx context.Context, h *checkoutRecord, seen time.T
 	}
 	if !clean {
 		mark = staleMark{}
-	}
-	if repo := localRepo(h.base); clean && h.meta.Git && repo != nil {
-		held, err := repo.Unshared(ctx, h.meta.Name, r.gitdirPath(h.meta.dir()))
-		if err != nil {
-			return time.Time{}, coded(fmt.Errorf("checking checkout %s for commits only it keeps: %w", h.meta.Name, err))
+	} else if err := r.keepCommits(ctx, h.meta.Name); err != nil {
+		if e, ok := errors.AsType[*Error](err); !ok || e.Code != "conflict" {
+			return time.Time{}, err
 		}
-		if held.Commits != 0 {
-			mark = staleMark{}
-		}
+		mark = staleMark{}
 	}
 	r.mu.Lock()
 	if err := r.stillLiveLocked(h); err != nil {
