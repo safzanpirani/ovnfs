@@ -115,6 +115,16 @@ func (r *Registry) pullFolder(ctx context.Context, h *checkoutRecord, args api.P
 	held, against := maps.Clone(capture), capture
 	bases.over(held, false)
 	bases.over(against, true)
+	// A user can undo an apply all the way back to held. Compare that
+	// path with what the folder took, including additions and deletions.
+	for p := range bases.applied {
+		if held[p] == now[p] {
+			held[p] = against[p]
+			if held[p].ID == "" {
+				delete(held, p)
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, c := range compare(held, now) {
 		if err := checkContext(ctx); err != nil {

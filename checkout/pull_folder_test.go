@@ -177,6 +177,38 @@ func TestPullFolderAfterApply(t *testing.T) {
 	}
 }
 
+func TestPullFolderRevertAfterApply(t *testing.T) {
+	isolateGit(t)
+	f := newFixture(t)
+	dir := folder(t, map[string]string{"edit": "old\n", "deleted": "back\n"})
+	f.newCheckout(dir, "c")
+	f.put("c", "edit", "new\n")
+	f.put("c", "added", "new\n")
+	f.remove("c", "deleted")
+	if a, err := f.reg.Apply(t.Context(), api.ApplyArgs{Checkout: "c"}); err != nil || len(a.Applied) != 3 {
+		t.Fatalf("apply = %+v, %v", a, err)
+	}
+	write(t, filepath.Join(dir, "edit"), "old\n")
+	write(t, filepath.Join(dir, "deleted"), "back\n")
+	if err := os.Remove(filepath.Join(dir, "added")); err != nil {
+		t.Fatal(err)
+	}
+	for _, dry := range []bool{true, false} {
+		p, err := f.reg.PullFolder(t.Context(), api.PullArgs{Checkout: "c", DryRun: dry})
+		if err != nil || !slices.Equal(changed(p.Applied), []string{"D added", "A deleted", "M edit"}) {
+			t.Errorf("pull (dry=%v) = %+v, %v", dry, p, err)
+		}
+	}
+	for p, want := range map[string]string{"edit": "old\n", "added": "<absent>", "deleted": "back\n"} {
+		if got := f.read("c", p); got != want {
+			t.Errorf("%s = %q, want %q", p, got, want)
+		}
+	}
+	if diff, err := f.reg.Diff(t.Context(), api.DiffArgs{Checkout: "c"}); err != nil || len(diff.Changes) != 0 {
+		t.Errorf("diff after revert = %+v, %v", diff.Changes, err)
+	}
+}
+
 // TestPullFolderRefusesAChosenStart checks that a checkout opened on a revision
 // refuses a pull, which would bring in the uncommitted edits --rev left out,
 // and that the refusal survives a restart.
