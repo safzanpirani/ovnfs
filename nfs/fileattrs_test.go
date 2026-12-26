@@ -3,11 +3,9 @@
 package nfs_test
 
 import (
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	"github.com/stencil-hq/ovnfs/api"
@@ -74,8 +72,18 @@ func TestFileAttrs(t *testing.T) {
 					if _, err := reg.Fork(t.Context(), api.ForkArgs{Checkout: "parent", Name: "linked-" + name}); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := f.(io.WriterAt).WriteAt([]byte("wrong inode"), 0); !errors.Is(err, syscall.ESTALE) {
-						t.Fatalf("write after hard-link identity split: %v, want ESTALE", err)
+					// A retained writer must still grow both names in the parent,
+					// without changing the fork's copy.
+					grow(32768)
+					alias := p + "-alias"
+					if got := fs.FileID(alias); got != id {
+						t.Fatalf("alias id = %d, want %d", got, id)
+					}
+					nfs.CheckFileAttrs(t, fs, id, alias, f)
+					for path, size := range map[string]int64{alias: 32768 + 5, "linked-" + name + "/" + name: 16384 + 5} {
+						if info, err := fs.Lstat(path); err != nil || info.Size() != size {
+							t.Fatalf("%s after write: %v, %v; want size %d", path, info, err, size)
+						}
 					}
 				})
 			}
