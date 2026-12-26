@@ -77,6 +77,19 @@ func (r *Registry) headOf(ctx context.Context, h *checkoutRecord) (string, error
 	return private.Head(ctx)
 }
 
+// An index can hold a version found neither in HEAD nor in the live tree.
+// Check it both when scheduling removal and immediately before purging.
+func (r *Registry) staleIndexClean(ctx context.Context, h *checkoutRecord, head string) (bool, error) {
+	if !h.meta.Git {
+		return true, nil
+	}
+	private, err := git.OpenPrivate(r.gitdirPath(h.meta.dir()))
+	if err != nil {
+		return false, err
+	}
+	return private.IndexMatches(ctx, head)
+}
+
 // markStale marks h stale once an apply or land left its folder holding all
 // it has, as tree, its source leaves, and head, its HEAD, show them; both were
 // read after seen, h's Touched then, so a change since moves Touched past it.
@@ -85,7 +98,14 @@ func (r *Registry) headOf(ctx context.Context, h *checkoutRecord) (string, error
 // for never.
 func (r *Registry) markStale(ctx context.Context, h *checkoutRecord, seen time.Time, tree map[string]store.File, head string) (time.Time, error) {
 	mark := staleMark{At: time.Now().UTC(), Tree: sourceDigest(tree), Head: head}
-	if repo := localRepo(h.base); h.meta.Git && repo != nil {
+	clean, err := r.staleIndexClean(ctx, h, head)
+	if err != nil {
+		return time.Time{}, coded(err)
+	}
+	if !clean {
+		mark = staleMark{}
+	}
+	if repo := localRepo(h.base); clean && h.meta.Git && repo != nil {
 		held, err := repo.Unshared(ctx, h.meta.Name, r.gitdirPath(h.meta.dir()))
 		if err != nil {
 			return time.Time{}, coded(fmt.Errorf("checking checkout %s for commits only it keeps: %w", h.meta.Name, err))
@@ -157,6 +177,13 @@ func (r *Registry) staleHolds(ctx context.Context, h *checkoutRecord, mark stale
 	}
 	if head != mark.Head {
 		return touched, false, r.dropStale(h, mark, "its git HEAD moved")
+	}
+	clean, err := r.staleIndexClean(ctx, h, head)
+	if err != nil {
+		return touched, false, err
+	}
+	if !clean {
+		return touched, false, r.dropStale(h, mark, "its git index changed or an operation is in progress")
 	}
 	live, err := r.liveTree(h)
 	if err != nil {

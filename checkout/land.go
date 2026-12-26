@@ -151,6 +151,15 @@ func (r *Registry) Land(ctx context.Context, args api.LandArgs) (api.LandReply, 
 	case len(left) != 0 && !args.SkipDirty:
 		return api.LandReply{}, failure("conflict", "checkout %s has uncommitted source changes in %s; commit them there, then land again, or `ovnfs land %s --skip-dirty` lands only its commits and leaves them in the checkout", name, pathList(left), name)
 	}
+	if !plan.replayed && !args.SkipDirty {
+		clean, err := private.IndexMatches(ctx, tip)
+		if err != nil {
+			return api.LandReply{}, coded(err)
+		}
+		if !clean {
+			return api.LandReply{}, failure("conflict", "checkout %s has a changed index or a Git operation in progress; finish it before landing", name)
+		}
+	}
 	reply.Left = len(left)
 	settled := !args.DryRun && len(left) == 0
 	if commit == old {

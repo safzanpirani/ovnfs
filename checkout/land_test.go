@@ -356,6 +356,11 @@ func TestLandRefusesUncommittedChanges(t *testing.T) {
 			f.commit("change", map[string]string{"a.txt": "ONE\ntwo\nthree\n"})
 			f.put("work", "wip.txt", "uncommitted\n")
 		}},
+		{name: "index only", message: "changed index", prepare: func(f *landFixture) {
+			f.commit("change", map[string]string{"a.txt": "ONE\ntwo\nthree\n"})
+			write(f.t, filepath.Join(f.work, "b.txt"), "only in the index\n")
+			gitRun(f.t, f.work, "--git-dir", f.gitdir("work"), "--work-tree", f.work, "add", "b.txt")
+		}},
 		{name: "on the commits", skipDirty: true, message: "uncommitted changes in a.txt on top of the commits", prepare: func(f *landFixture) {
 			f.commit("change", map[string]string{"a.txt": "ONE\ntwo\nthree\n"})
 			f.put("work", "a.txt", "ONE\ntwo\nthree, uncommitted\n")

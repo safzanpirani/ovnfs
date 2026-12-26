@@ -52,6 +52,12 @@ func TestStaleMarks(t *testing.T) {
 			commit(f)
 			return apply(t, f, api.ApplyArgs{Branch: "feature"})
 		}, true},
+		{"apply with a staged version", func(t *testing.T, f *landFixture) time.Time {
+			write(t, filepath.Join(f.work, "a.txt"), "staged\n")
+			gitRun(t, f.work, "--git-dir", f.gitdir("work"), "--work-tree", f.work, "add", "a.txt")
+			f.put("work", "a.txt", "working\n")
+			return apply(t, f, api.ApplyArgs{})
+		}, false},
 		{"apply leaving commits only the checkout has", func(t *testing.T, f *landFixture) time.Time {
 			commit(f)
 			return apply(t, f, api.ApplyArgs{})
@@ -129,6 +135,11 @@ func TestStaleAfterLand(t *testing.T) {
 		{"nothing", func(*landFixture) {}, true},
 		{"build output", func(f *landFixture) { f.touch("work", "node_modules/pkg/index.js", "built\n") }, true},
 		{"source file", func(f *landFixture) { f.touch("work", "b.txt", "changed\n") }, false},
+		{"untracked source", func(f *landFixture) { f.touch("work", "draft.txt", "draft\n") }, false},
+		{"index only", func(f *landFixture) {
+			write(f.t, filepath.Join(f.work, "b.txt"), "only in the index\n")
+			gitRun(f.t, f.work, "--git-dir", f.gitdir("work"), "--work-tree", f.work, "add", "b.txt")
+		}, false},
 		{"git HEAD", func(f *landFixture) {
 			gitRun(f.t, f.work, "--git-dir", f.gitdir("work"), "--work-tree", f.work, "commit", "--allow-empty", "-qm", "more")
 		}, false},

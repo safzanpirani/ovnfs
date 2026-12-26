@@ -167,12 +167,19 @@ func (r *Repo) ReadIndex(name string) (Index, error) {
 }
 
 // IndexMatches checks that the private index represents commit exactly and no
-// rebase, merge or sequencer operation is already in progress.
+// rebase, merge or sequencer operation is in progress. An unborn HEAD has an empty index.
 func (r *Repo) IndexMatches(ctx context.Context, commit string) (bool, error) {
 	for _, state := range []string{"rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"} {
 		if _, err := os.Lstat(filepath.Join(r.GitDir, state)); !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}
+	}
+	if commit == "" {
+		got, err := index.Read(r.IndexPath(), r.repo.Format, index.ReadOptions{})
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return err == nil && len(got.Entries) == 0, err
 	}
 	id, err := object.ParseIDFormat(r.repo.Format, commit)
 	if err != nil {
