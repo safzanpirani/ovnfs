@@ -396,6 +396,24 @@ func TestRenameLowerFile(t *testing.T) {
 	assertNames(t, f, "", "a")
 }
 
+func TestRenameLowerSpelling(t *testing.T) {
+	for _, pair := range [][2]string{{"file", "File"}, {"caf\u00e9", "cafe\u0301"}} {
+		old, next := pair[0], pair[1]
+		// An indexed lower layer, like a captured source, matches exact names.
+		lower, err := IndexLayer(tree(t, map[string]string{old: "draft"}))
+		must(t, err)
+		f, err := New(t.TempDir(), []*Layer{lower}, nil, nil)
+		must(t, err)
+		must(t, f.Rename(old, next))
+		assertGone(t, f, old)
+		assertNames(t, f, "", next)
+		if got := read(t, f, next); got != "draft" {
+			t.Errorf("%q after rename = %q", next, got)
+		}
+		assertFrozenIndexMatchesDisk(t, freezeForTest(t, f))
+	}
+}
+
 // TestRenameMergedDirectoryMovesWholeTree shows a complete merged subtree at the new name.
 func TestRenameMergedDirectoryMovesWholeTree(t *testing.T) {
 	f := setup(t, map[string]string{"d/low": "l", "d/sub/deep": "x", "d/del": "", "e/": ""})

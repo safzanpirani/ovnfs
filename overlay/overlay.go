@@ -1613,7 +1613,10 @@ retry:
 		if err := f.whiteout(src); err != nil {
 			return err
 		}
-	} else if srcMarked {
+	}
+	// The destination can still answer a host stat of src on a volume
+	// that folds case or normalization. The overlay matches exact names.
+	if lower || srcMarked {
 		f.index.set(src, Entry{Kind: KindWhiteout})
 	}
 	// Moving a directory changes its parents' link counts, which the host keeps.
@@ -1913,13 +1916,7 @@ func (f *FS) whiteout(p string) error {
 	if err != nil {
 		return err
 	}
-	if err := fh.Close(); err != nil {
-		return err
-	}
-	if _, err := os.Lstat(f.up(p)); missing(err) {
-		f.index.set(p, Entry{Kind: KindWhiteout})
-	}
-	return nil
+	return fh.Close()
 }
 
 // clearWhiteout drops the deletion marker after a data entry has replaced
