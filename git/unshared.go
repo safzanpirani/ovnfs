@@ -20,8 +20,8 @@ type Unshared struct {
 
 // Unshared counts the commits made in checkout name, whose private git
 // directory is gitdir (see MakeGitdir), that removing it would lose: those
-// its HEAD or a branch reaches and nothing else keeps. A commit is kept by any
-// ref of r that reaches it, except the tracking refs of r's remote for this
+// its HEAD, branches or stash stack reach and nothing else keeps. A commit is
+// kept by any ref of r that reaches it, except the tracking refs of r's remote for this
 // checkout, which go with it (see SetCheckoutRemotes), and by the checkout's
 // own tracking refs of other remotes, which a push or a fetch there moved.
 //
@@ -56,6 +56,22 @@ func (r *Repo) Unshared(ctx context.Context, name, gitdir string) (Unshared, err
 		if !b.Symbolic() {
 			tips = append(tips, b.ID)
 		}
+	}
+	// Older stashes are not parents of the newest one. Git keeps the stack
+	// in the reflog, which goes away with the private git directory.
+	stash, err := src.Refs().Resolve("refs/stash")
+	switch {
+	case err == nil:
+		tips = append(tips, stash.ID)
+		log, err := src.Refs().Reflog("refs/stash")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return Unshared{}, err
+		}
+		for _, entry := range log {
+			tips = append(tips, entry.New)
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return Unshared{}, err
 	}
 	made := make(map[object.ID]*object.CommitObject)
 	var order []object.ID

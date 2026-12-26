@@ -57,3 +57,26 @@ func TestUnshared(t *testing.T) {
 	testGit(t, work, "update-ref", "refs/remotes/origin/pushed", tip)
 	held("pushed from the checkout", 0)
 }
+
+func TestUnsharedStash(t *testing.T) {
+	r := testRepo(t)
+	gitdir, work := branchCheckout(t, r)
+	testWrite(t, filepath.Join(work, "draft"), "only in the stash\n")
+	testGit(t, work, "add", "draft")
+	testGit(t, work, "stash", "push", "-qm", "draft")
+	tip := testGit(t, work, "rev-parse", "refs/stash")
+	if held, err := r.Unshared(t.Context(), "work", gitdir); err != nil || held.Tip != tip {
+		t.Fatalf("unshared = %+v, %v; want the private stash %s", held, err, tip)
+	}
+	testWrite(t, filepath.Join(work, "draft"), "second draft\n")
+	testGit(t, work, "add", "draft")
+	testGit(t, work, "stash", "push", "-qm", "second")
+	// Sharing just the newest stash does not save the older one.
+	if err := r.FetchCommits(t.Context(), gitdir); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, r.Top, "fetch", "-q", gitdir, "refs/stash:refs/heads/saved")
+	if held, err := r.Unshared(t.Context(), "work", gitdir); err != nil || held.Tip != tip {
+		t.Fatalf("unshared = %+v, %v; want the older stash %s", held, err, tip)
+	}
+}
